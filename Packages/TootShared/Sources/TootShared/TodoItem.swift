@@ -122,6 +122,22 @@ extension Array where Element == TodoItem {
         return true
     }
 
+    /// Deletes one row. If it was a top-level row with a sub-list, the
+    /// children are pulled back out to top level (same rule as
+    /// `removeDone`) instead of sliding under whichever row sits above.
+    public mutating func removeRow(_ id: UUID, promotingChildren: Bool = true) {
+        guard let index = firstIndex(where: { $0.id == id }) else { return }
+        if promotingChildren && !self[index].isNested {
+            var next = index + 1
+            while next < count && self[next].isNested {
+                self[next].isNested = false
+                next += 1
+            }
+        }
+        remove(at: index)
+        untuckFirstRow()
+    }
+
     /// Drops the finished rows. A tucked-in row whose parent was one of
     /// them gets pulled back out, so it doesn't slide under a different row.
     public mutating func removeDone() {

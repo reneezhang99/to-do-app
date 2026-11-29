@@ -1378,13 +1378,14 @@ struct StickyRootView: View {
         if visibleIndex == 0 {
             let join = (model.title as NSString).length
             model.setTitle(model.title + itemText)
-            model.delete(item.id)
+            model.delete(item.id, promotingChildren: false)
             focusTitle(atUTF16Offset: join)
         } else {
             let previous = visible[visibleIndex - 1]
             let join = (previous.text as NSString).length
             model.setText(previous.id, previous.text + itemText)
-            model.delete(item.id)
+            // Joined into the row above, so its sub-list stays with that text.
+            model.delete(item.id, promotingChildren: false)
             focusItem(previous.id, atUTF16Offset: join)
         }
     }

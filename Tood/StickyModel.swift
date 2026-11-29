@@ -240,8 +240,8 @@ final class StickyModel: Identifiable {
     /// Not counted as `item_deleted` here: joining two rows with Backspace
     /// deletes one behind the scenes too. The real delete is counted where
     /// it happens, in `StickyRootView.backspaceDelete`.
-    func delete(_ id: UUID) {
-        items.removeAll { $0.id == id }
+    func delete(_ id: UUID, promotingChildren: Bool = true) {
+        items.removeRow(id, promotingChildren: promotingChildren)
         notifyChanged()
     }
 
