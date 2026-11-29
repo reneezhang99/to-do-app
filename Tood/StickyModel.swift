@@ -250,7 +250,7 @@ final class StickyModel: Identifiable {
     /// normal edits and drags are free to change the order again until the
     /// next reveal.
     func groupDoneItemsAtBottom() {
-        let grouped = items.filter { !$0.isDone } + items.filter(\.isDone)
+        let grouped = items.groupingDoneAtBottom()
         guard grouped != items else { return }
         items = grouped
         notifyChanged()
@@ -260,13 +260,7 @@ final class StickyModel: Identifiable {
     /// to an item (rather than a visible index) keeps the operation correct
     /// when completed rows are currently hidden from the checklist.
     func moveItem(_ id: UUID, relativeTo targetID: UUID) {
-        guard id != targetID,
-              let sourceIndex = items.firstIndex(where: { $0.id == id }),
-              let targetIndex = items.firstIndex(where: { $0.id == targetID })
-        else { return }
-
-        let item = items.remove(at: sourceIndex)
-        items.insert(item, at: min(targetIndex, items.endIndex))
+        guard items.moveRow(id, relativeTo: targetID) else { return }
         notifyChanged()
     }
 
