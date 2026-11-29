@@ -44,6 +44,100 @@ extension Array where Element == TodoItem {
         if first?.isNested == true { self[0].isNested = false }
     }
 
+    /// The rows that travel together: a top-level row plus the tucked-in
+    /// rows right under it. Nesting is just a yes/no flag, so a row's
+    /// parent is "whichever top-level row sits above it" — which means
+    /// anything that moves a parent alone silently hands its children to
+    /// a different parent. Moving whole blocks avoids that.
+    public func blockRange(containing index: Int) -> Range<Int> {
+        var start = index
+        while start > 0 && self[start].isNested { start -= 1 }
+        var end = index + 1
+        while end < count && self[end].isNested { end += 1 }
+        return start..<end
+    }
+
+    /// Unfinished blocks first, finished blocks last. A block counts as
+    /// finished when its parent is — its children ride along, so they stay
+    /// under the parent they belong to.
+    public func groupingDoneAtBottom() -> [TodoItem] {
+        var active: [TodoItem] = []
+        var finished: [TodoItem] = []
+        var i = 0
+        while i < count {
+            let block = blockRange(containing: i)
+            if self[block.lowerBound].isDone {
+                finished += self[block]
+            } else {
+                active += self[block]
+            }
+            i = block.upperBound
+        }
+        return active + finished
+    }
+
+    /// Whether a row should show, given a rule for the top-level rows. A
+    /// tucked-in row follows its parent: if the parent is hidden, the
+    /// children are too (otherwise they'd appear to belong to the row above).
+    public func visibleIDs(parentVisible: (TodoItem) -> Bool, childVisible: (TodoItem) -> Bool) -> Set<UUID> {
+        var result = Set<UUID>()
+        var currentParentVisible = true
+        for item in self {
+            if item.isNested {
+                if currentParentVisible && childVisible(item) { result.insert(item.id) }
+            } else {
+                currentParentVisible = parentVisible(item)
+                if currentParentVisible { result.insert(item.id) }
+            }
+        }
+        return result
+    }
+
+    /// Moves a row next to another one. A top-level row brings its
+    /// children along and only lands between whole blocks (never in the
+    /// middle of someone else's sub-list). A tucked-in row moves alone.
+    public mutating func moveRow(_ id: UUID, relativeTo targetID: UUID) -> Bool {
+        guard id != targetID,
+              let source = firstIndex(where: { $0.id == id }),
+              let target = firstIndex(where: { $0.id == targetID })
+        else { return false }
+
+        let movesAsBlock = !self[source].isNested
+        let range = movesAsBlock ? blockRange(containing: source) : source..<(source + 1)
+        guard !range.contains(target) else { return false }
+
+        let moving = Array(self[range])
+        let movingDown = target > source
+        removeSubrange(range)
+
+        guard let t = firstIndex(where: { $0.id == targetID }) else { return false }
+        let insertAt: Int
+        if movesAsBlock {
+            let targetBlock = blockRange(containing: t)
+            insertAt = movingDown ? targetBlock.upperBound : targetBlock.lowerBound
+        } else {
+            insertAt = movingDown ? t + 1 : t
+        }
+        insert(contentsOf: moving, at: insertAt)
+        return true
+    }
+
+    /// Deletes one row. If it was a top-level row with a sub-list, the
+    /// children are pulled back out to top level (same rule as
+    /// `removeDone`) instead of sliding under whichever row sits above.
+    public mutating func removeRow(_ id: UUID, promotingChildren: Bool = true) {
+        guard let index = firstIndex(where: { $0.id == id }) else { return }
+        if promotingChildren && !self[index].isNested {
+            var next = index + 1
+            while next < count && self[next].isNested {
+                self[next].isNested = false
+                next += 1
+            }
+        }
+        remove(at: index)
+        untuckFirstRow()
+    }
+
     /// Drops the finished rows. A tucked-in row whose parent was one of
     /// them gets pulled back out, so it doesn't slide under a different row.
     public mutating func removeDone() {

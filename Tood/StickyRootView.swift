@@ -136,9 +136,12 @@ private struct CompletionStrikethroughMask: View {
             let lineWidths = CompletionTextLayout.lineWidths(for: text, font: font, width: proxy.size.width)
 
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lineWidths.enumerated()), id: \.offset) { index, lineWidth in
+                ForEach(Array(lineWidths.enumerated()), id: \.offset) { index, _ in
+                    // Full width on purpose: the measured line widths come from
+                    // AppKit's layout, which can disagree with how SwiftUI's
+                    // Text wraps. Using them clipped the end of some notes.
                     Rectangle()
-                        .frame(width: lineWidth)
+                        .frame(maxWidth: .infinity)
                         .frame(maxHeight: .infinity)
                         .scaleEffect(x: isVisible ? 1 : 0.001, y: 1, anchor: .leading)
                         .animation(
@@ -319,6 +322,12 @@ struct StickyRootView: View {
     /// The window's current available height, tracked live so the collapse
     /// threshold below stays in sync as the sticky is dragged bigger/smaller.
     @State private var availableHeight: CGFloat = 490
+    /// Just after Return adds a row, the window is grown right away but the
+    /// view only learns its new height a beat later. For that beat the new
+    /// row didn't "fit", so the list flashed into "N more" and the new row
+    /// (and the caret's focus) vanished. This holds the row count open until
+    /// the height catches up.
+    @State private var rowsToKeepVisible = 0
     /// Same idea, width — the title needs it (see `header`) without a local
     /// `GeometryReader` forcing a fixed height on it. A previous version
     /// used a `titleWraps` heuristic (does the whole title fit on one line?)
@@ -602,16 +611,23 @@ struct StickyRootView: View {
     /// transition performs its one-time grouping in `toggleDoneTaskVisibility`;
     /// while shown, completion and drag operations retain the resulting order.
     private var displayedItems: [TodoItem] {
-        model.orderedItems.filter {
-            showsDoneTasks || !$0.isDone || retainedCompletionIDs.contains($0.id)
-        }
+        // Children follow their parent: hiding a finished parent hides its
+        // sub-list too, instead of leaving them looking like they belong
+        // to whichever row happens to sit above.
+        let items = model.orderedItems
+        let shown = items.visibleIDs(
+            parentVisible: { showsDoneTasks || !$0.isDone || retainedCompletionIDs.contains($0.id) },
+            childVisible: { showsDoneTasks || !$0.isDone || retainedCompletionIDs.contains($0.id) }
+        )
+        return items.filter { shown.contains($0.id) }
     }
 
     /// How many rows fit in the window's *current* height — purely a
     /// function of `availableHeight`, so dragging the sticky bigger/smaller
     /// immediately changes how many rows show and how big "N more" reads.
     private var visibleRowCapacity: Int {
-        max(1, Int((availableHeight - chromeHeightEstimate) / rowHeightEstimate))
+        let fromHeight = Int((availableHeight - chromeHeightEstimate) / rowHeightEstimate)
+        return max(1, fromHeight, rowsToKeepVisible)
     }
 
     /// Rows actually rendered. Reserves one slot for the toggle row itself
@@ -1201,8 +1217,15 @@ struct StickyRootView: View {
     /// land back in the last visible field instead. Grow by one row so it's
     /// actually there.
     private func revealIfHidden() {
-        guard displayedItems.count > visibleRowCapacity else { return }
-        controller.growBy(rows: 1, estimatedRowHeight: rowHeightEstimate)
+        let count = displayedItems.count
+        let missing = count - visibleRowCapacity
+        guard missing > 0 else { return }
+        // Hold the rows open while the window catches up (see above).
+        rowsToKeepVisible = count
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { rowsToKeepVisible = 0 }
+        // Grow by however many rows are actually missing, not a flat 1, so
+        // rounding in the height math can't leave us a row short.
+        controller.growBy(rows: missing, estimatedRowHeight: rowHeightEstimate)
     }
 
     /// Up/down arrow jumps focus to the adjacent row — same convention as
@@ -1355,13 +1378,14 @@ struct StickyRootView: View {
         if visibleIndex == 0 {
             let join = (model.title as NSString).length
             model.setTitle(model.title + itemText)
-            model.delete(item.id)
+            model.delete(item.id, promotingChildren: false)
             focusTitle(atUTF16Offset: join)
         } else {
             let previous = visible[visibleIndex - 1]
             let join = (previous.text as NSString).length
             model.setText(previous.id, previous.text + itemText)
-            model.delete(item.id)
+            // Joined into the row above, so its sub-list stays with that text.
+            model.delete(item.id, promotingChildren: false)
             focusItem(previous.id, atUTF16Offset: join)
         }
     }

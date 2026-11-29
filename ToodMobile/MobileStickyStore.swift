@@ -128,7 +128,7 @@ final class MobileStickyStore {
     }
 
     func deleteItem(_ id: UUID, _ itemID: UUID) {
-        mutate(id) { $0.items.removeAll { $0.id == itemID } }
+        mutate(id) { $0.items.removeRow(itemID) }
         Analytics.track(.itemDeleted)
     }
 

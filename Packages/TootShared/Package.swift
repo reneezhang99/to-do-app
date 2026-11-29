@@ -15,6 +15,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "TootShared"),
+        .testTarget(name: "TootSharedTests", dependencies: ["TootShared"]),
         .target(
             name: "ToodAnalytics",
             dependencies: [.product(name: "PostHog", package: "posthog-ios")]
