@@ -32,6 +32,11 @@ struct HomeView: View {
     @State private var addCardHover = false
     @State private var showingArchiveSection = false
     @State private var archivedEntries: [ArchivedSticky] = []
+    /// Display-only models, built once per reload. Building one inside
+    /// `archivedCard` allocated a fresh @Observable model for every card on
+    /// every body pass (each hover re-rendered the fan), which churned card
+    /// identity and made the hover lift flicker.
+    @State private var archivedModels: [UUID: StickyModel] = [:]
     @State private var dropTargetIndex: Int?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -85,9 +90,18 @@ struct HomeView: View {
             JournalZenView(journal: journal, initialDay: journalInitialDay, onDone: { showingJournal = false })
         }
         .onAppear {
-            LocationStamper.shared.requestLabel { locationLabel = $0 }
             reloadArchive()
+            // Same consent switch the journal stamp honors: turning location
+            // off in Settings turns it off everywhere, including this header.
+            if AppSettings.shared.journalLocationEnabled {
+                LocationStamper.shared.requestLabel { locationLabel = $0 }
+            } else {
+                locationLabel = nil
+            }
         }
+        // Archiving a sticky while Home is open shrinks the manager's order,
+        // which is the cue the archive just gained an entry.
+        .onChange(of: manager.order) { _, _ in reloadArchive() }
     }
 
     // MARK: - Announcement banner (see AnnouncementService)
@@ -221,7 +235,7 @@ struct HomeView: View {
         // Own throwaway StickyModel purely for display, same trick the old
         // sheet used — StickyDeskCard already renders exactly what a real
         // sticky looks like, so a memory actually looks like one.
-        let entryModel = StickyModel(data: entry.data)
+        let entryModel = archivedModels[entry.id] ?? StickyModel(data: entry.data)
         return VStack(spacing: 6) {
             StickyDeskCard(model: entryModel, hoverHint: "Restore") {
                 restoreArchived(entry)
@@ -257,6 +271,8 @@ struct HomeView: View {
 
     private func reloadArchive() {
         archivedEntries = manager.archivedStickies
+        archivedModels = Dictionary(archivedEntries.map { ($0.id, StickyModel(data: $0.data)) },
+                                    uniquingKeysWith: { first, _ in first })
     }
 
     private var greeting: String {

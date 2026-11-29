@@ -109,6 +109,25 @@ final class StickyModel: Identifiable {
         onChange?()
     }
 
+    /// The sticky's view stores closures on this model, and each closure
+    /// holds a copy of the view — which holds the model. That loop kept every
+    /// closed sticky's model (and all its items) alive for the rest of the
+    /// session. Dropping the closures when the sticky closes breaks it.
+    func detachViewCallbacks() {
+        onBackspaceEmptyRow = nil
+        onSplitTitle = nil
+        onSplitItem = nil
+        onMergeItemBackward = nil
+        onMergeItemForward = nil
+        onRequestLastItemFocus = nil
+        onToggleDoneVisibility = nil
+        onMoveCaretToDocumentBoundary = nil
+        onMoveCaretHorizontally = nil
+        onMoveCaretVertically = nil
+        onMultilinePaste = nil
+        onWillSetDone = nil
+    }
+
     // MARK: - Ordering
     // Whatever order `items` is actually in — checking a row off no longer
     // moves it; it just strikes through in place. The only thing that

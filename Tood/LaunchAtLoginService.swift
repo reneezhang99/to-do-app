@@ -1,3 +1,4 @@
+import Foundation
 import ServiceManagement
 
 /// Thin wrapper around `SMAppService` (the modern, sandbox-safe launch-at-login
@@ -15,8 +16,10 @@ enum LaunchAtLoginService {
                 }
             }
         } catch {
-            // Non-fatal — the toggle just won't have taken effect; the
-            // Settings screen reflects actual status via `isEnabled` below.
+            // Non-fatal — the toggle just won't have taken effect;
+            // AppSettings re-reads `isEnabled` right after and snaps the
+            // toggle back to reality.
+            NSLog("Tood: launch-at-login change failed: %@", String(describing: error))
         }
     }
 

@@ -25,32 +25,46 @@ final class JournalStore {
 
     var todaysText: String { todaysEntry?.text ?? "" }
 
+    func text(for day: Date) -> String {
+        entries.first { Calendar.current.isDate($0.day, inSameDayAs: day) }?.text ?? ""
+    }
+
     /// Called on every keystroke from the journal's text view, same
     /// live-binding pattern as a sticky's checklist text.
     func updateTodaysText(_ text: String) {
+        updateText(text, for: Date())
+    }
+
+    /// Upserts the entry for the given day — the editor passes the day its
+    /// session started on, not "whatever day it is now", so writing past
+    /// midnight keeps updating the same entry instead of appending a
+    /// duplicate stamped with the new date.
+    func updateText(_ text: String, for day: Date) {
         let entryID: UUID
-        if let idx = entries.firstIndex(where: { Calendar.current.isDateInToday($0.day) }) {
+        if let idx = entries.firstIndex(where: { Calendar.current.isDate($0.day, inSameDayAs: day) }) {
             entries[idx].text = text
             entries[idx].updatedAt = Date()
             entryID = entries[idx].id
         } else {
             guard !text.isEmpty else { return } // don't create an entry just because the field was focused
-            let entry = JournalEntry(day: Calendar.current.startOfDay(for: Date()), text: text)
+            let entry = JournalEntry(day: Calendar.current.startOfDay(for: day), text: text)
             entries.append(entry)
             entryID = entry.id
-            stampLocationIfEnabled()
+            stampLocationIfEnabled(day: day)
             Analytics.track(.journalEntryStarted)
         }
         CloudSyncService.shared.save(id: entryID, collection: .journalEntry)
         scheduleSave()
     }
 
-    /// One-shot, only on the day's first save — never re-stamps on later edits.
-    private func stampLocationIfEnabled() {
+    /// One-shot, only on the day's first save — never re-stamps on later
+    /// edits. Resolves the target by the captured day, so a slow geocode
+    /// that returns after midnight still stamps the right entry.
+    private func stampLocationIfEnabled(day: Date) {
         guard AppSettings.shared.journalLocationEnabled else { return }
         LocationStamper.shared.requestLabel { [weak self] label in
             guard let self, let label,
-                  let idx = self.entries.firstIndex(where: { Calendar.current.isDateInToday($0.day) })
+                  let idx = self.entries.firstIndex(where: { Calendar.current.isDate($0.day, inSameDayAs: day) })
             else { return }
             self.entries[idx].locationLabel = label
             // Counts as an edit, so it uploads and other devices take it.
@@ -58,6 +72,14 @@ final class JournalStore {
             CloudSyncService.shared.save(id: self.entries[idx].id, collection: .journalEntry)
             self.scheduleSave()
         }
+    }
+
+    /// Flushes any pending debounced save right now — called on quit so the
+    /// last half-second of typing isn't dropped.
+    func saveNow() {
+        saveTimer?.invalidate()
+        saveTimer = nil
+        persistence.save(entries)
     }
 
     private func scheduleSave() {

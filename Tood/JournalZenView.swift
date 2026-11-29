@@ -126,7 +126,32 @@ struct JournalZenView: View {
             todayEditor
         } else if let entry = selectedPastEntry {
             pastEntryReader(entry)
+        } else {
+            // Selected day has no (non-empty) entry — e.g. jumped in from a
+            // day that was since emptied, or the sheet outlived midnight.
+            // Never leave the pane blank with no way out.
+            emptyDayPlaceholder
         }
+    }
+
+    private var emptyDayPlaceholder: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Spacer()
+                Button("Done", action: onDone)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text("No entry for this day.")
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .center)
+            Spacer()
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var todayEditor: some View {
@@ -213,7 +238,10 @@ struct JournalZenView: View {
     }
 
     private var textBinding: Binding<String> {
-        Binding(get: { journal.todaysText }, set: { journal.updateTodaysText($0) })
+        // Keyed to the selected day, not "now" — a session that started
+        // before midnight keeps writing into the day it started on.
+        Binding(get: { journal.text(for: selectedDay) },
+                set: { journal.updateText($0, for: selectedDay) })
     }
 
     private func metaLine(for entry: JournalEntry) -> String {

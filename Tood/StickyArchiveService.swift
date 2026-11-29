@@ -21,12 +21,26 @@ struct StickyArchiveService {
         SavedListFile.load(ArchivedSticky.self, from: fileURL)
     }
 
+    /// nil only when the file exists but can't be read at all (an I/O error).
+    /// Writing then would replace archived stickies we never saw, so
+    /// append/delete bail instead. (A decode failure is `SavedListFile`'s job:
+    /// it copies the file aside and returns [].)
+    private func loadIfReadable() -> [ArchivedSticky]? {
+        if FileManager.default.fileExists(atPath: fileURL.path),
+           (try? Data(contentsOf: fileURL)) == nil { return nil }
+        return load()
+    }
+
     private func save(_ all: [ArchivedSticky]) {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted]
         guard let data = try? encoder.encode(all) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            NSLog("Tood: sticky archive save failed: %@", String(describing: error))
+        }
     }
 
     func append(_ sticky: ArchivedSticky) {
@@ -36,8 +50,7 @@ struct StickyArchiveService {
     /// Adds several in one read and one write (iCloud hands them over in
     /// batches).
     func append(_ stickies: [ArchivedSticky]) {
-        guard !stickies.isEmpty else { return }
-        var all = load()
+        guard !stickies.isEmpty, var all = loadIfReadable() else { return }
         all.append(contentsOf: stickies)
         save(all)
     }
@@ -51,7 +64,7 @@ struct StickyArchiveService {
     func delete(_ ids: [UUID]) {
         guard !ids.isEmpty else { return }
         let ids = Set(ids)
-        var all = load()
+        guard var all = loadIfReadable() else { return }
         all.removeAll { ids.contains($0.id) }
         save(all)
     }

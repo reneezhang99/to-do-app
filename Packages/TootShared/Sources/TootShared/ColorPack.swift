@@ -31,4 +31,14 @@ public enum ColorPack: String, CaseIterable, Identifiable {
         case .candy: return URL(string: "https://buy.polar.sh/polar_cl_sK0AiofXosBUkvEPktaB0wxzgjsrPHHPRghJi3ZyImq")!
         }
     }
+
+    /// The Polar benefit this pack's license keys belong to. When set,
+    /// redemption rejects keys from a different product (any valid key from
+    /// the org used to unlock any pack). nil skips the check — fill this in
+    /// from Polar dashboard → Benefits → the pack's license-key benefit ID.
+    public var polarBenefitID: String? {
+        switch self {
+        case .candy: return nil // TODO: paste the Candy Pack benefit ID from Polar
+        }
+    }
 }

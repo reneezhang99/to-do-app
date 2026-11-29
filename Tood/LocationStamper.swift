@@ -10,7 +10,10 @@ final class LocationStamper: NSObject, CLLocationManagerDelegate {
 
     private let manager = CLLocationManager()
     private let geocoder = CLGeocoder()
-    private var completion: ((String?) -> Void)?
+    /// All pending callers — Home's header and the journal's first-save
+    /// stamp can ask at the same time; with a single slot the second
+    /// request silently dropped the first caller's completion.
+    private var completions: [(String?) -> Void] = []
 
     private override init() {
         super.init()
@@ -18,7 +21,10 @@ final class LocationStamper: NSObject, CLLocationManagerDelegate {
     }
 
     func requestLabel(completion: @escaping (String?) -> Void) {
-        self.completion = completion
+        completions.append(completion)
+        // A lookup is already in flight — this caller just joins it and
+        // gets the same answer.
+        guard completions.count == 1 else { return }
         switch manager.authorizationStatus {
         case .denied, .restricted:
             finish(nil)
@@ -61,8 +67,9 @@ final class LocationStamper: NSObject, CLLocationManagerDelegate {
     }
 
     private func finish(_ label: String?) {
-        completion?(label)
-        completion = nil
+        let pending = completions
+        completions = []
+        for completion in pending { completion(label) }
     }
 
     private static func label(for placemark: CLPlacemark) -> String? {

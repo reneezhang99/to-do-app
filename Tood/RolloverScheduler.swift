@@ -6,15 +6,22 @@ import AppKit
 /// recomputes the next boundary rather than adding 24h.
 @MainActor
 final class RolloverScheduler {
-    private let onRollover: () async -> Void
+    /// Returns whether the rollover really finished (archived to disk). A
+    /// false leaves today unstamped, so the next trigger retries.
+    private let onRollover: () async -> Bool
     private var timer: Timer?
     private let defaultsKey = "today.lastRolloverDay"
     /// The rollover waits on an iCloud pull now, so wake and the midnight
     /// timer could otherwise both start one before the first finishes.
     private var isRunning = false
 
-    init(onRollover: @escaping () async -> Void) {
+    init(onRollover: @escaping () async -> Bool) {
         self.onRollover = onRollover
+    }
+
+    deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
     }
 
     func start() {
@@ -41,13 +48,17 @@ final class RolloverScheduler {
         let today = Calendar.current.startOfDay(for: Date())
         let last = (UserDefaults.standard.object(forKey: defaultsKey) as? Date)
             .map { Calendar.current.startOfDay(for: $0) }
-        if last == today { return }
+        // >= not ==: if the clock moves backwards (timezone travel, an NTP
+        // correction across midnight), "today" can be earlier than the last
+        // rollover, and that must not re-sweep the user's afternoon.
+        if let last, last >= today { return }
         isRunning = true
         Task {
-            await onRollover()
+            let finished = await onRollover()
             // Marked done only after it actually ran, so quitting halfway
-            // through the iCloud pull doesn't skip a whole day's cleanup.
-            UserDefaults.standard.set(today, forKey: defaultsKey)
+            // through the iCloud pull (or a failed archive write) doesn't
+            // skip a whole day's cleanup.
+            if finished { UserDefaults.standard.set(today, forKey: defaultsKey) }
             isRunning = false
         }
     }

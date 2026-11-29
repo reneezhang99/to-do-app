@@ -91,8 +91,7 @@ struct ReportBugView: View {
             "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown",
             "macOSVersion": ProcessInfo.processInfo.operatingSystemVersionString,
         ]
-        if let image, let tiff = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
-           let pngData = bitmap.representation(using: .png, properties: [:]) {
+        if let image, let pngData = Self.pngForUpload(image) {
             body["imageBase64"] = pngData.base64EncodedString()
         }
 
@@ -108,10 +107,49 @@ struct ReportBugView: View {
                     didSend = true
                     Analytics.track(.bugReportSent, ["has_screenshot": image != nil])
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) { onDone() }
-                } else {
+                } else if let http = response as? HTTPURLResponse, http.statusCode == 413 {
+                    // Not a connectivity problem — telling the user to
+                    // retry "when the connection is back" sends them in
+                    // circles when the payload is simply too big.
+                    sendError = "The screenshot is too large to send. Try a smaller one, or send without it."
+                } else if response == nil {
                     sendError = "Couldn't send, check your connection and try again."
+                } else {
+                    sendError = "Couldn't send right now. Please try again in a bit."
                 }
             }
         }.resume()
+    }
+
+    /// Screenshots come in at full Retina resolution; base64-encoded they
+    /// can blow past the server's request-size cap and bounce with a 413.
+    /// Cap the longest side — plenty for reading UI in a bug report.
+    private static func pngForUpload(_ image: NSImage) -> Data? {
+        let maxDimension: CGFloat = 1600
+        guard let tiff = image.tiffRepresentation,
+              let bitmap = NSBitmapImageRep(data: tiff) else { return nil }
+        let pixelWidth = CGFloat(bitmap.pixelsWide)
+        let pixelHeight = CGFloat(bitmap.pixelsHigh)
+        let scale = min(1, maxDimension / max(pixelWidth, pixelHeight, 1))
+        if scale >= 1 { return bitmap.representation(using: .png, properties: [:]) }
+
+        // Draw into a bitmap with an exact pixel size. (An NSImage with
+        // lockFocus renders at the screen's backing scale, so on a Retina
+        // Mac the "resized" image came out 2x and still too big.)
+        let width = max(1, Int(floor(pixelWidth * scale)))
+        let height = max(1, Int(floor(pixelHeight * scale)))
+        guard let resized = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let context = NSGraphicsContext(bitmapImageRep: resized)
+        else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        image.draw(in: NSRect(x: 0, y: 0, width: width, height: height),
+                   from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        return resized.representation(using: .png, properties: [:])
     }
 }

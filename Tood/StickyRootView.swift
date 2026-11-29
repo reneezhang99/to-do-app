@@ -293,7 +293,10 @@ private extension View {
 /// title, a date, and an editable checklist. Hosted in a borderless window.
 struct StickyRootView: View {
     let model: StickyModel
-    unowned let controller: StickyController
+    /// weak, not unowned: closing a sticky drops the controller's last strong
+    /// reference while this view's window is still tearing down, and any
+    /// callback landing in that gap would crash on a dangling unowned ref.
+    weak var controller: StickyController?
 
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @FocusState private var focusedID: UUID?
@@ -455,8 +458,7 @@ struct StickyRootView: View {
             }
         }
         .onDisappear {
-            model.onWillSetDone = nil
-            model.onToggleDoneVisibility = nil
+            model.detachViewCallbacks()
             cancelCompletionExitTasks()
         }
         .onChange(of: accessibilityReduceMotion) { _, reduceMotion in
@@ -572,7 +574,7 @@ struct StickyRootView: View {
         VStack {
             HStack(spacing: 2) {
                 Spacer()
-                Button { controller.minimizeSticky() } label: {
+                Button { controller?.minimizeSticky() } label: {
                     Text("–")
                         .font(.custom("ABCStefanTrial-Simple", size: 16))
                         .foregroundStyle(color.ink.opacity(0.3))
@@ -581,7 +583,7 @@ struct StickyRootView: View {
                 }
                 .buttonStyle(.plain)
                 .hoverFeedback(scale: 1.12, darkening: -0.06)
-                Button { controller.requestClose() } label: {
+                Button { controller?.requestClose() } label: {
                     Text("X")
                         .font(.custom("ABCStefanTrial-Simple", size: 16))
                         .foregroundStyle(color.ink.opacity(0.3))
@@ -670,14 +672,14 @@ struct StickyRootView: View {
         let hidden = total - visibleItems.count
         if hidden > 0 {
             toggleButton(label: "\(hidden) more", systemImage: "chevron.down") {
-                controller.growBy(rows: hidden, estimatedRowHeight: rowHeightEstimate)
+                controller?.growBy(rows: hidden, estimatedRowHeight: rowHeightEstimate)
             }
         } else if total > defaultCollapsedRows {
             toggleButton(label: "Show less", systemImage: "chevron.up") {
                 // +1: once rows are hidden, the "N more" toggle takes a
                 // capacity slot itself (see `visibleItems`) — without it,
                 // "Show less" showed one row fewer than it meant to.
-                controller.collapse(toRows: defaultCollapsedRows + 1,
+                controller?.collapse(toRows: defaultCollapsedRows + 1,
                                     rowHeight: rowHeightEstimate, chromeHeight: chromeHeightEstimate)
             }
         }
@@ -987,7 +989,7 @@ struct StickyRootView: View {
 
     private func toggleDone(_ item: TodoItem) {
         let wasDone = item.isDone
-        controller.toggleDone(item.id)
+        controller?.toggleDone(item.id)
         guard !wasDone, !showsDoneTasks, focusedID == item.id else { return }
         focusedID = nil
     }
@@ -1164,7 +1166,7 @@ struct StickyRootView: View {
                     .padding(8)
                 }
 
-                Button { controller.requestNewSticky() } label: {
+                Button { controller?.requestNewSticky() } label: {
                     Text("+").font(.custom("ABCStefanTrial-Simple", size: 18))
                 }
                 .hoverFeedback(scale: 1.1, darkening: -0.05)
@@ -1199,8 +1201,8 @@ struct StickyRootView: View {
             }
         }
         Divider()
-        Button("New Sticky") { controller.requestNewSticky() }
-        Button("Archive or Delete Sticky…", role: .destructive) { controller.requestClose() }
+        Button("New Sticky") { controller?.requestNewSticky() }
+        Button("Archive or Delete Sticky…", role: .destructive) { controller?.requestClose() }
     }
 
     // MARK: - Editing helpers
@@ -1225,7 +1227,7 @@ struct StickyRootView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { rowsToKeepVisible = 0 }
         // Grow by however many rows are actually missing, not a flat 1, so
         // rounding in the height math can't leave us a row short.
-        controller.growBy(rows: missing, estimatedRowHeight: rowHeightEstimate)
+        controller?.growBy(rows: missing, estimatedRowHeight: rowHeightEstimate)
     }
 
     /// Up/down arrow jumps focus to the adjacent row — same convention as
@@ -1290,7 +1292,7 @@ struct StickyRootView: View {
         DispatchQueue.main.async {
             model.focusedItemID = nil
             model.isTitleFocused = true
-            controller.placeCaretOnNextTitleFocus(atUTF16Offset: offset)
+            controller?.placeCaretOnNextTitleFocus(atUTF16Offset: offset)
             titleFocused = true
         }
     }
@@ -1301,7 +1303,7 @@ struct StickyRootView: View {
         DispatchQueue.main.async {
             model.focusedItemID = nil
             model.isTitleFocused = true
-            controller.placeCaretOnNextTitleFocus(alignedToScreenX: screenX, entering: edge)
+            controller?.placeCaretOnNextTitleFocus(alignedToScreenX: screenX, entering: edge)
             titleFocused = true
         }
     }
@@ -1312,7 +1314,7 @@ struct StickyRootView: View {
         DispatchQueue.main.async {
             model.isTitleFocused = false
             model.focusedItemID = id
-            controller.placeCaretOnNextItemFocus(id, atUTF16Offset: offset)
+            controller?.placeCaretOnNextItemFocus(id, atUTF16Offset: offset)
             focusedID = id
         }
     }
@@ -1323,7 +1325,7 @@ struct StickyRootView: View {
         DispatchQueue.main.async {
             model.isTitleFocused = false
             model.focusedItemID = id
-            controller.placeCaretOnNextItemFocus(id, alignedToScreenX: screenX, entering: edge)
+            controller?.placeCaretOnNextItemFocus(id, alignedToScreenX: screenX, entering: edge)
             focusedID = id
         }
     }
@@ -1398,7 +1400,7 @@ struct StickyRootView: View {
               index + 1 < visible.count,
               let join = model.mergeItemForward(id, with: visible[index + 1].id)
         else { return }
-        controller.restoreCaretInCurrentEditor(atUTF16Offset: join)
+        controller?.restoreCaretInCurrentEditor(atUTF16Offset: join)
     }
 
     /// Backspace on an empty (or whitespace-only) row deletes it and focuses
@@ -1409,7 +1411,7 @@ struct StickyRootView: View {
         guard active.count > 1, let idx = active.firstIndex(where: { $0.id == item.id })
         else { return false }
         let target = idx > 0 ? active[idx - 1].id : active[idx + 1].id
-        controller.armSelectionSuppression()
+        controller?.armSelectionSuppression()
         model.delete(item.id)
         Analytics.track(.itemDeleted)
         focusedID = target

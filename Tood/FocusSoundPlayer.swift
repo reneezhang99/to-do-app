@@ -24,13 +24,31 @@ final class FocusSoundPlayer {
 
     private let engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
+    @ObservationIgnored private var configChangeObserver: NSObjectProtocol?
 
-    private init() {}
+    private init() {
+        // Unplugging headphones / switching output devices stops the engine
+        // out from under us. Without this, currentSound stayed set, the menu
+        // kept its checkmark, and the app was silently silent until toggled
+        // off and on. Restart into the new device instead.
+        configChangeObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let sound = self.currentSound else { return }
+                self.play(sound)
+            }
+        }
+    }
 
     func play(_ sound: FocusSound) {
         stop()
 
         let format = engine.outputNode.inputFormat(forBus: 0)
+        // With no usable output device this comes back 0 Hz / 0 channels,
+        // and engine.connect would raise an uncatchable NSException (the
+        // do/catch below only guards start()). Decline to play instead.
+        guard format.sampleRate > 0, format.channelCount > 0 else { return }
         var generator = sound.makeGenerator(sampleRate: Float(format.sampleRate))
 
         let node = AVAudioSourceNode { _, _, frameCount, audioBufferList in

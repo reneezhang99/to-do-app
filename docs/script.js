@@ -34,7 +34,14 @@
     box.addEventListener("click", function (e) {
       e.stopPropagation();
       row.classList.toggle("done");
-      if (row.classList.contains("done") && text.textContent.trim().toLowerCase() === "download tood") {
+      // Only the first check triggers the download — toggling the box off
+      // and on again shouldn't re-download (and re-count) every time.
+      if (
+        row.classList.contains("done") &&
+        !row.dataset.downloadFired &&
+        text.textContent.trim().toLowerCase() === "download tood"
+      ) {
+        row.dataset.downloadFired = "1";
         var a = document.createElement("a");
         a.href = DOWNLOAD_URL;
         a.download = "";

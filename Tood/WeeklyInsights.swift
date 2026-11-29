@@ -94,6 +94,10 @@ enum WeeklyInsights {
         for item in archived {
             guard let completedAt = item.completedAt else { continue }
             let day = cal.startOfDay(for: completedAt)
+            // Skip today's archived items — `todaysCompleted` below already
+            // includes them (completedTodayDisplay merges live +
+            // archived-today), so counting both doubled today's number.
+            guard day != today else { continue }
             countsByDay[day, default: 0] += 1
         }
         countsByDay[today, default: 0] += todaysCompleted.count

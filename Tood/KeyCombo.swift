@@ -57,17 +57,9 @@ struct KeyCombo: Equatable, Codable {
         UInt32(kVK_Space): "Space", UInt32(kVK_Return): "Return", UInt32(kVK_Tab): "Tab",
     ]
 
-    private static let nameToCode: [Character: UInt32] = Dictionary(
-        uniqueKeysWithValues: codeToName.compactMap { code, name in
-            name.count == 1 ? (Character(name.lowercased()), code) : nil
-        }
-    )
-
     static func name(forKeyCode code: UInt32) -> String { codeToName[code] ?? "Key\(code)" }
 
-    /// SwiftUI's `.onKeyPress` reports the pressed key as a `KeyEquivalent`
-    /// (character-based), so the recorder needs this direction too.
-    static func keyCode(for key: KeyEquivalent) -> UInt32? {
-        nameToCode[Character(key.character.lowercased())]
-    }
+    /// Whether the recorder accepts this virtual keycode — the set with
+    /// display names above, so a recorded shortcut never shows as "Key42".
+    static func isRecordable(_ code: UInt32) -> Bool { codeToName[code] != nil }
 }

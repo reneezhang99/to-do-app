@@ -27,6 +27,8 @@ struct SettingsView: View {
     private var packStore: ColorPackStore { ColorPackStore.shared }
 
     private let auth = GoogleAuthService.shared
+    /// @Observable — re-renders the shortcut error rows after `reregister()`.
+    private let hotkeys = GlobalHotKeyManager.shared
 
     var body: some View {
         Form {
@@ -82,8 +84,14 @@ struct SettingsView: View {
                 LabeledContent("Show Active Sticky") {
                     ShortcutRecorderField(combo: $settings.showStickyShortcut)
                 }
+                if let error = hotkeys.showStickyError {
+                    shortcutErrorText(error)
+                }
                 LabeledContent("New Sticky") {
                     ShortcutRecorderField(combo: $settings.newStickyShortcut)
+                }
+                if let error = hotkeys.newStickyError {
+                    shortcutErrorText(error)
                 }
                 Text("Works anywhere, even while another app is frontmost.")
                     .font(.caption)
@@ -105,6 +113,28 @@ struct SettingsView: View {
         .sheet(item: $paywallPack) { pack in
             ColorPackPaywallView(pack: pack) { }
         }
+        // These three @States snapshot their UserDefaults-backed statics
+        // exactly once, but the Settings window is created once and reused
+        // for the app's lifetime — and the status menu writes the same
+        // statics. Without re-reading, Settings showed (and could write
+        // back) stale values forever after its first open.
+        .onAppear { refreshDefaultsBackedState() }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)) { _ in
+            refreshDefaultsBackedState()
+        }
+    }
+
+    private func refreshDefaultsBackedState() {
+        color = StickyColor.defaultColor
+        font = StickyFont.defaultFont
+        corner = StickyCorner.startCorner
+    }
+
+    private func shortcutErrorText(_ message: String) -> some View {
+        Text(message)
+            .font(.caption)
+            .foregroundStyle(.red)
     }
 
     // MARK: - Color

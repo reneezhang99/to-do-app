@@ -468,6 +468,7 @@ final class StickyController: NSObject, NSWindowDelegate {
 
     func show() {
         model.isVisible = true
+        manager?.scheduleSave() // hide() persists; showing must too, or stickies restore hidden
         panel.setFrame(model.frame, display: true)
         clampToScreen() // heals any off-screen frame from a past bug, or a screen that's since shrunk/disconnected
         panel.orderFront(nil) // normal ordering — other apps can cover it
@@ -492,7 +493,10 @@ final class StickyController: NSObject, NSWindowDelegate {
     }
 
     func bringToFront() {
-        if !model.isVisible { model.isVisible = true }
+        if !model.isVisible {
+            model.isVisible = true
+            manager?.scheduleSave()
+        }
         panel.makeKeyAndOrderFront(nil)
     }
 

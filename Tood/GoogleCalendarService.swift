@@ -14,6 +14,14 @@ final class GoogleCalendarService {
     private(set) var lastError: Error?
 
     private let auth = GoogleAuthService.shared
+    /// Bumped per refresh so an older, slower response can never land after
+    /// a newer one and overwrite fresh events with stale ones (the timer,
+    /// hover, and task triggers routinely overlap).
+    @ObservationIgnored private var refreshGeneration = 0
+
+    enum CalendarError: Error {
+        case http(Int)
+    }
 
     func refreshToday() async {
         guard auth.isConnected else {
@@ -21,14 +29,35 @@ final class GoogleCalendarService {
             lastError = nil
             return
         }
+        refreshGeneration += 1
+        let generation = refreshGeneration
         isLoading = true
-        defer { isLoading = false }
+        defer {
+            // Only the newest refresh owns the loading flag.
+            if generation == refreshGeneration { isLoading = false }
+        }
         do {
-            let token = try await auth.validAccessToken()
-            todaysEvents = try await Self.fetchEvents(accessToken: token, day: Date())
+            let events = try await fetchWithRetry()
+            guard generation == refreshGeneration else { return }
+            todaysEvents = events
             lastError = nil
         } catch {
+            guard generation == refreshGeneration else { return }
             lastError = error
+        }
+    }
+
+    /// One retry on 401: the access token can be revoked mid-lifetime, in
+    /// which case a fresh one from the refresh token usually fixes it —
+    /// without this the agenda stayed on "Couldn't load" until relaunch.
+    private func fetchWithRetry() async throws -> [CalendarEvent] {
+        let token = try await auth.validAccessToken()
+        do {
+            return try await Self.fetchEvents(accessToken: token, day: Date())
+        } catch CalendarError.http(401) {
+            auth.invalidateAccessToken()
+            let freshToken = try await auth.validAccessToken()
+            return try await Self.fetchEvents(accessToken: freshToken, day: Date())
         }
     }
 
@@ -51,7 +80,10 @@ final class GoogleCalendarService {
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            NSLog("Tood: calendar fetch failed (HTTP %d): %@", status,
+                  String(data: data.prefix(500), encoding: .utf8) ?? "")
+            throw CalendarError.http(status)
         }
 
         let list = try JSONDecoder().decode(EventsResponse.self, from: data)

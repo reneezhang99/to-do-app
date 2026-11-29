@@ -112,8 +112,13 @@ extension StickyColor {
     /// or the next color in the cycle if none has been set.
     public static func nextNewStickyColor() -> StickyColor {
         if let defaultColor { return defaultColor }
-        let index = UserDefaults.standard.integer(forKey: cycleIndexKey) // 0 if never set
+        // Swift's % keeps the dividend's sign, so a negative stored index
+        // (hand-edited plist, corruption) would be a negative subscript —
+        // a crash on every "New Sticky". Normalize into 0..<count instead.
+        let stored = UserDefaults.standard.integer(forKey: cycleIndexKey) // 0 if never set
+        let count = cycleOrder.count
+        let index = ((stored % count) + count) % count
         UserDefaults.standard.set(index + 1, forKey: cycleIndexKey)
-        return cycleOrder[index % cycleOrder.count]
+        return cycleOrder[index]
     }
 }

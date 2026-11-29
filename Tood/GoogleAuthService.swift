@@ -43,6 +43,11 @@ final class GoogleAuthService: NSObject {
     @ObservationIgnored private var accessToken: String?
     @ObservationIgnored private var accessTokenExpiry: Date?
     @ObservationIgnored private var currentSession: ASWebAuthenticationSession?
+    /// The one in-flight refresh, shared by every concurrent caller — the
+    /// agenda's timer, hover, and task triggers can all hit an expired token
+    /// at once, and N parallel refreshes invalidate each other when Google
+    /// rotates the refresh token.
+    @ObservationIgnored private var refreshTask: Task<String, Error>?
 
     private enum Keys {
         static let refreshToken = "today.google.refreshToken"
@@ -122,6 +127,11 @@ final class GoogleAuthService: NSObject {
     }
 
     func disconnect() {
+        // Best-effort revoke at Google's end too — otherwise "disconnect"
+        // only forgets the local copy and the grant stays live forever.
+        if let token = refreshToken {
+            Task { await Self.revoke(token: token) }
+        }
         refreshToken = nil
         accessToken = nil
         accessTokenExpiry = nil
@@ -131,17 +141,44 @@ final class GoogleAuthService: NSObject {
         Analytics.track(.calendarDisconnected)
     }
 
+    private static func revoke(token: String) async {
+        var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/revoke")!)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = formEncode(["token": token]).data(using: .utf8)
+        _ = try? await URLSession.shared.data(for: request)
+    }
+
     // MARK: - Tokens
+
+    /// Drops the cached access token so the next `validAccessToken()` call
+    /// refreshes — for when the API answers 401 mid-lifetime (revoked or
+    /// invalidated server-side) even though the local expiry looks fine.
+    func invalidateAccessToken() {
+        accessToken = nil
+        accessTokenExpiry = nil
+    }
 
     /// A valid access token, refreshing it first if it's expired or about
     /// to be. Everything that calls the Calendar API should go through
-    /// this rather than touching `accessToken` directly.
+    /// this rather than touching `accessToken` directly. Concurrent callers
+    /// share one refresh request.
     func validAccessToken() async throws -> String {
         if let accessToken, let accessTokenExpiry, accessTokenExpiry > Date() {
             return accessToken
         }
+        if let refreshTask {
+            return try await refreshTask.value
+        }
         guard let refreshToken else { throw AuthError.notConnected }
 
+        let task = Task { try await performRefresh(refreshToken: refreshToken) }
+        refreshTask = task
+        defer { refreshTask = nil }
+        return try await task.value
+    }
+
+    private func performRefresh(refreshToken: String) async throws -> String {
         var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -164,6 +201,11 @@ final class GoogleAuthService: NSObject {
         let token = try JSONDecoder().decode(TokenResponse.self, from: data)
         accessToken = token.accessToken
         accessTokenExpiry = Date().addingTimeInterval(TimeInterval(token.expiresIn - 60))
+        // Google can rotate the refresh token on refresh; keeping the old
+        // one means the next refresh 400s and silently signs the user out.
+        if let rotated = token.refreshToken {
+            self.refreshToken = rotated
+        }
         return token.accessToken
     }
 
@@ -184,9 +226,18 @@ final class GoogleAuthService: NSObject {
         try Self.checkOK(response, data)
         let token = try JSONDecoder().decode(TokenResponse.self, from: data)
 
+        // Without a stored refresh token the connection dies as soon as the
+        // ~1h access token does — better to fail the connect loudly now than
+        // report "connected" and go silently blank later.
+        guard let newRefreshToken = token.refreshToken else {
+            throw AuthError.noRefreshToken
+        }
+        guard KeychainStore.write(key: Keys.refreshToken, value: newRefreshToken) else {
+            throw AuthError.keychainWriteFailed
+        }
+
         accessToken = token.accessToken
         accessTokenExpiry = Date().addingTimeInterval(TimeInterval(token.expiresIn - 60))
-        if let newRefreshToken = token.refreshToken { refreshToken = newRefreshToken }
         isConnected = true
         Analytics.track(.calendarConnected)
 
@@ -240,6 +291,7 @@ final class GoogleAuthService: NSObject {
 
     enum AuthError: LocalizedError {
         case cancelled, stateMismatch, missingCode, notConnected, requestFailed(String)
+        case noRefreshToken, keychainWriteFailed
 
         var errorDescription: String? {
             switch self {
@@ -248,6 +300,8 @@ final class GoogleAuthService: NSObject {
             case .missingCode: return "Google didn't return an authorization code."
             case .notConnected: return "Not connected to Google Calendar."
             case .requestFailed(let body): return "Google request failed: \(body)"
+            case .noRefreshToken: return "Google didn't grant long-term access. Please try connecting again."
+            case .keychainWriteFailed: return "Couldn't save the connection to your keychain. Please try again."
             }
         }
     }

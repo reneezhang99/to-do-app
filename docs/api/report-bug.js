@@ -17,6 +17,9 @@ export const config = {
 // push through. Without this, a loop could flood the inbox and burn the
 // Resend quota until real reports start failing.
 const MAX_TEXT_LENGTH = 10_000;
+// ~3.5MB of PNG once base64's 4/3 inflation is undone, comfortably under
+// Vercel's ~4.5MB request-body cap. The app downscales to fit (ReportBugView).
+const MAX_IMAGE_BASE64_CHARS = 4_700_000;
 const PER_IP_PER_HOUR = 5;
 const ALL_SENDERS_PER_DAY = 200;
 
@@ -52,6 +55,17 @@ export default async function handler(req, res) {
 
   const attachments = [];
   if (typeof imageBase64 === "string" && imageBase64.length > 0) {
+    if (imageBase64.length > MAX_IMAGE_BASE64_CHARS) {
+      res.status(413).json({ error: "Screenshot too large" });
+      return;
+    }
+    // Base64 charset only, and the payload must really be a PNG ("iVBORw0KGgo"
+    // is the PNG magic bytes in base64). Anything else would land in the inbox
+    // as a trusted-looking "screenshot.png".
+    if (!/^[A-Za-z0-9+/]+=*$/.test(imageBase64) || !imageBase64.startsWith("iVBORw0KGgo")) {
+      res.status(400).json({ error: "Screenshot must be a PNG" });
+      return;
+    }
     attachments.push({
       filename: "screenshot.png",
       content: imageBase64, // Resend accepts a plain base64 string here
@@ -63,6 +77,10 @@ export default async function handler(req, res) {
     <p>${escapeHtml(trimmedText).replace(/\n/g, "<br>")}</p>
   `;
 
+  // Headers are newline-delimited: a subject built from raw user text must
+  // never be able to smuggle CR/LF into the outbound message.
+  const subjectText = trimmedText.replace(/[\r\n]+/g, " ").slice(0, 60);
+
   try {
     const resp = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -73,7 +91,7 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         from: "Tood Bug Reports <bugs@toodapp.com>",
         to: [toEmail],
-        subject: `[Tood Bug Report] ${trimmedText.slice(0, 60)}`,
+        subject: `[Tood Bug Report] ${subjectText}`,
         html,
         attachments,
       }),
@@ -132,5 +150,7 @@ function escapeHtml(str) {
   return String(str)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }

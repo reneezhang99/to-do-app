@@ -18,10 +18,21 @@ final class AppSettings {
 
     var launchAtLogin: Bool {
         didSet {
-            UserDefaults.standard.set(launchAtLogin, forKey: Keys.launchAtLogin)
+            guard !reconcilingLaunchAtLogin else { return }
             LaunchAtLoginService.set(launchAtLogin)
+            // Registration can fail or sit in "requires approval" — show
+            // what the system actually did, not what we asked for, so the
+            // toggle never claims launch-at-login is on when it isn't.
+            let actual = LaunchAtLoginService.isEnabled
+            if actual != launchAtLogin {
+                reconcilingLaunchAtLogin = true
+                launchAtLogin = actual
+                reconcilingLaunchAtLogin = false
+            }
+            UserDefaults.standard.set(launchAtLogin, forKey: Keys.launchAtLogin)
         }
     }
+    @ObservationIgnored private var reconcilingLaunchAtLogin = false
 
     var showStickyShortcut: KeyCombo {
         didSet { UserDefaults.standard.set(showStickyShortcut.rawValue, forKey: Keys.showShortcut) }
@@ -77,7 +88,10 @@ final class AppSettings {
     private init() {
         let d = UserDefaults.standard
         onboardingCompleted = d.bool(forKey: Keys.onboardingCompleted)
-        launchAtLogin = d.bool(forKey: Keys.launchAtLogin)
+        // The system is the source of truth — the user can flip login items
+        // in System Settings behind the app's back, and the old stored bool
+        // would then disagree with reality forever.
+        launchAtLogin = LaunchAtLoginService.isEnabled
         showStickyShortcut = d.string(forKey: Keys.showShortcut).flatMap(KeyCombo.init(rawValue:)) ?? .defaultShowSticky
         newStickyShortcut = d.string(forKey: Keys.newShortcut).flatMap(KeyCombo.init(rawValue:)) ?? .defaultNewSticky
         journalPrompt = d.string(forKey: Keys.journalPrompt) ?? "What's actually on your mind today?"

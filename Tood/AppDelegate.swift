@@ -105,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         manager.saveNow()
+        journal.saveNow() // flush the journal's debounce — ⌘Q right after typing must not drop text
     }
 
     // Foregrounding is the closest thing to a "the user is here, might as
@@ -225,8 +226,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Fresh window every time (unlike Settings/Home, which stay around) —
     /// this is a one-shot form, not persistent state, so reopening it later
     /// should start blank rather than showing whatever was left over from
-    /// the last report.
+    /// the last report. But only one at a time: opening it again while one
+    /// is up fronts the existing window, so the onDone closure below always
+    /// closes the window it belongs to.
     func showReportBug() {
+        if let reportBugWindow { reportBugWindow.present(); return }
         let controller = HostedWindowController(
             title: "Report a Bug",
             size: NSSize(width: 420, height: 400),
@@ -237,11 +241,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         )
         reportBugWindow = controller
+        clearWhenClosed(controller) { [weak self] in self?.reportBugWindow = nil }
         controller.present()
         Analytics.screen("Report Bug")
     }
 
+    /// One-shot windows (Report Bug, Intro, Onboarding) can also be closed
+    /// via the red traffic light, which bypasses their onDone closures. This
+    /// clears the stored reference on that path too, so the next show
+    /// creates a fresh window instead of re-presenting a dead one.
+    private func clearWhenClosed<T>(_ controller: HostedWindowController<T>, _ clear: @escaping @MainActor () -> Void) {
+        let token = ObserverToken()
+        token.value = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: controller.window, queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                clear()
+                if let observer = token.value {
+                    NotificationCenter.default.removeObserver(observer)
+                    token.value = nil
+                }
+            }
+        }
+    }
+
     private func showIntro() {
+        if let introWindow { introWindow.present(); return }
         let controller = HostedWindowController(
             title: "Tood",
             size: NSSize(width: 640, height: 520),
@@ -254,11 +279,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         )
         introWindow = controller
+        clearWhenClosed(controller) { [weak self] in self?.introWindow = nil }
         controller.present()
         Analytics.screen("Intro")
     }
 
     private func showOnboarding() {
+        if let onboardingWindow { onboardingWindow.present(); return }
         let controller = HostedWindowController(
             title: "Welcome to Tood",
             size: NSSize(width: 640, height: 520),
@@ -276,10 +303,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             })
         )
         onboardingWindow = controller
+        clearWhenClosed(controller) { [weak self] in self?.onboardingWindow = nil }
         controller.present()
         Analytics.screen("Onboarding")
         Analytics.track(.onboardingStarted)
     }
+
+    /// Boxes a notification observer so its own handler can remove it —
+    /// see `clearWhenClosed`.
+    private final class ObserverToken: @unchecked Sendable { var value: NSObjectProtocol? }
 
     /// Register any fonts bundled in the app (e.g. ABC Stefan Trial) so they
     /// work regardless of what's installed on the machine.

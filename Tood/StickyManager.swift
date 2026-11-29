@@ -27,7 +27,7 @@ final class StickyManager {
     @ObservationIgnored private var saveTimer: Timer?
 
     init() {
-        rollover = RolloverScheduler(onRollover: { [weak self] in await self?.performRollover() })
+        rollover = RolloverScheduler(onRollover: { [weak self] in await self?.performRollover() ?? false })
     }
 
     // MARK: - Lifecycle
@@ -71,12 +71,37 @@ final class StickyManager {
     }
 
     func remove(_ id: UUID) {
+        archiveCompletedItems(of: id)
+        controllers[id]?.model.detachViewCallbacks()
         controllers[id]?.panel.orderOut(nil)
         controllers[id]?.panel.close()
         controllers[id] = nil
         order.removeAll { $0 == id }
         CloudSyncService.shared.delete(id: id, collection: .sticky)
         scheduleSave()
+    }
+
+    /// Sweeps a departing sticky's checked-off items into the item archive,
+    /// the same thing the nightly rollover would have done, so closing a
+    /// sticky doesn't erase its tasks from today's count and the streak.
+    private func archiveCompletedItems(of id: UUID) {
+        guard let model = controllers[id]?.model else { return }
+        let done = archivedItems(from: model, at: Date())
+        guard archive.append(done) else { return }
+        for item in done {
+            CloudSyncService.shared.save(id: item.id, collection: .archivedItem)
+        }
+    }
+
+    private func archivedItems(from model: StickyModel, at now: Date) -> [ArchivedItem] {
+        model.items.compactMap { item in
+            guard item.isDone, !item.text.isEmpty else { return nil }
+            return ArchivedItem(
+                id: item.id, text: item.text,
+                stickyID: model.id, stickyTitle: model.title,
+                completedAt: item.completedAt, archivedOn: now,
+                stickyColor: model.color)
+        }
     }
 
     /// Snapshots the sticky into `stickyArchive` — a full copy (title,
@@ -288,30 +313,32 @@ final class StickyManager {
     /// "now", and it often runs right at launch or wake, before the Mac has
     /// seen anything new. Without the pull, that stamp made the Mac's stale
     /// copies look newest, and they overwrote edits made on the phone.
-    private func performRollover() async {
+    ///
+    /// Returns false if the archive write failed, so the scheduler leaves
+    /// today unstamped and retries at the next trigger.
+    private func performRollover() async -> Bool {
         await CloudSyncService.shared.pullRemoteChanges()
-        var archived: [ArchivedItem] = []
         let now = Date()
+        var archived: [ArchivedItem] = []
         for id in order {
             guard let model = controllers[id]?.model else { continue }
-            let done = model.items.filter { $0.isDone }
-            for item in done where !item.text.isEmpty {
-                archived.append(ArchivedItem(
-                    id: item.id, text: item.text,
-                    stickyID: model.id, stickyTitle: model.title,
-                    completedAt: item.completedAt, archivedOn: now,
-                    stickyColor: model.color))
-            }
+            archived += archivedItems(from: model, at: now)
+        }
+        // Archive first, delete second: if the write fails (disk full, sandbox
+        // denial) the done items stay on their stickies and the sweep retries.
+        guard archive.append(archived) else { return false }
+        for id in order {
+            guard let model = controllers[id]?.model else { continue }
             model.items.removeDone()
             model.day = now
             model.updatedAt = now
             CloudSyncService.shared.save(id: model.id, collection: .sticky)
         }
-        archive.append(archived)
         for item in archived {
             CloudSyncService.shared.save(id: item.id, collection: .archivedItem)
         }
         saveNow()
+        return true
     }
 
     // MARK: - Helpers

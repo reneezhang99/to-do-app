@@ -10,6 +10,7 @@ struct AgendaTimeline: View {
     private let calendar = GoogleCalendarService.shared
 
     @State private var connecting = false
+    @State private var lastHoverRefresh = Date.distantPast
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
@@ -36,8 +37,13 @@ struct AgendaTimeline: View {
         // A quiet manual override for the impatient case — just mousing
         // over the agenda re-syncs immediately rather than waiting on the
         // 5-minute background loop. No visible refresh button needed.
+        // Throttled: sweeping the cursor back and forth shouldn't burst
+        // Google API calls (the isLoading guard only helps once a request
+        // is actually in flight).
         .onHover { isHovering in
-            guard isHovering, auth.isConnected, !calendar.isLoading else { return }
+            guard isHovering, auth.isConnected, !calendar.isLoading,
+                  Date().timeIntervalSince(lastHoverRefresh) > 30 else { return }
+            lastHoverRefresh = Date()
             Task { await calendar.refreshToday() }
         }
     }
