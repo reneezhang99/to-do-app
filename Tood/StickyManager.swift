@@ -78,6 +78,7 @@ final class StickyManager {
         controllers[id] = nil
         order.removeAll { $0 == id }
         CloudSyncService.shared.delete(id: id, collection: .sticky)
+        UserDefaults.standard.removeObject(forKey: StickyController.fitGrowthKey(for: id))
         scheduleSave()
     }
 

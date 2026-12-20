@@ -21,6 +21,9 @@ final class StickyController: NSObject, NSWindowDelegate {
     private var deminiaturizeObserver: NSObjectProtocol?
     private var suppressNextAutoSelect = false
     private var hosting: StickyHostingView!
+    /// How much of the window's height came from growing to fit wrapped
+    /// text rather than from adding rows — see `StickyModel.rowBudgetHeight`.
+    private var fitGrowth: CGFloat = 0
 
     private enum PendingCaretPlacement {
         case offset(Int)
@@ -51,6 +54,8 @@ final class StickyController: NSObject, NSWindowDelegate {
         self.manager = manager
         self.panel = StickyPanel(frame: model.frame)
         super.init()
+        fitGrowth = CGFloat(UserDefaults.standard.double(forKey: Self.fitGrowthKey(for: model.id)))
+        updateRowBudget()
 
         let root = StickyRootView(model: model, controller: self)
         hosting = StickyHostingView(rootView: root)
@@ -545,9 +550,46 @@ final class StickyController: NSObject, NSWindowDelegate {
     /// Grow-only: it never shrinks the window, so removing items or a
     /// manual resize don't fight it.
     private func growToFitCurrentContent() {
+        // Mid-drag the person owns the height; `windowDidEndLiveResize`
+        // re-checks once they let go.
+        guard !panel.inLiveResize else { return }
         let needed = ceil(contentFittingHeight())
-        guard needed - panel.frame.height > 0.5 else { return }
+        let before = panel.frame.height
+        guard needed - before > 0.5 else { return }
+        // Book the growth before resizing, so the resize itself leaves the
+        // row budget exactly where it was (taller window, same row count).
+        let predicted = min(needed, maxHeightOnScreen()) - before
+        fitGrowth += predicted
         applyHeight(needed)
+        // Then settle the books on what the window actually did.
+        setFitGrowth(fitGrowth - predicted + (panel.frame.height - before))
+    }
+
+    private func maxHeightOnScreen() -> CGFloat {
+        (panel.screen ?? NSScreen.main)?.visibleFrame.height ?? .greatestFiniteMagnitude
+    }
+
+    private func updateRowBudget() {
+        let budget = panel.frame.height - fitGrowth
+        if model.rowBudgetHeight != budget { model.rowBudgetHeight = budget }
+    }
+
+    static func fitGrowthKey(for id: UUID) -> String { "stickyFitGrowth.\(id.uuidString)" }
+
+    /// Remembers the fit growth across relaunches (per-Mac, in
+    /// UserDefaults), so a reopened sticky counts the same number of rows
+    /// as it did when it was closed.
+    private func setFitGrowth(_ value: CGFloat) {
+        fitGrowth = max(0, value)
+        UserDefaults.standard.set(Double(fitGrowth), forKey: Self.fitGrowthKey(for: model.id))
+        updateRowBudget()
+    }
+
+    /// The view calls this when the set of rows on screen changes without
+    /// any text changing (e.g. "N more" shrinking by one) — nothing else
+    /// would re-measure, and the newly shown rows could hang off the bottom.
+    func contentLayoutDidChange() {
+        growToFitAfterRender()
     }
 
     /// How tall the SwiftUI content wants to be. `sizingOptions = []` (see
@@ -589,7 +631,9 @@ final class StickyController: NSObject, NSWindowDelegate {
     /// shrinking past it to the content's exact fit is what used to hide
     /// half the rows "Show less" promised.
     func collapse(toRows rows: Int, rowHeight: CGFloat, chromeHeight: CGFloat) {
+        fitGrowth = 0 // starting over from a known height; the follow-up fit re-counts it
         applyHeight(ceil(chromeHeight + CGFloat(rows) * rowHeight))
+        setFitGrowth(0)
         growToFitAfterRender()
     }
 
@@ -682,6 +726,7 @@ final class StickyController: NSObject, NSWindowDelegate {
 
     func windowDidMove(_ notification: Notification) { syncFrame() }
     func windowDidResize(_ notification: Notification) { syncFrame() }
+    func windowDidEndLiveResize(_ notification: Notification) { growToFitAfterRender() }
 
     /// Tracks "most recently active" from a plain click too, not just
     /// programmatic `bringToFront()` — so the global shortcut jumps to
@@ -690,6 +735,7 @@ final class StickyController: NSObject, NSWindowDelegate {
 
     private func syncFrame() {
         model.frame = panel.frame
+        updateRowBudget()
         manager?.scheduleSave()
     }
 }
