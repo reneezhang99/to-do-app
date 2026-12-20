@@ -153,3 +153,18 @@ extension Array where Element == TodoItem {
         untuckFirstRow()
     }
 }
+
+/// Starting points for how a checklist behaves, kept here (not buried in a
+/// view) so a test can stand guard over them.
+public enum ChecklistDefaults {
+    /// A finished to-do stays right where it is, struck through. It does
+    /// NOT disappear and does NOT move.
+    ///
+    /// This has been "fixed" by hand more than once and kept coming back,
+    /// because the opposite was baked in as the default: an August 2026
+    /// port added a "hide done items" eye toggle that started out hiding,
+    /// and forgot the choice every launch. Hiding is still available from
+    /// the eye button, but only as something a person turns on themselves.
+    /// Do not flip this without the owner asking for it.
+    public static let showsDoneItems = true
+}

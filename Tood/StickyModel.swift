@@ -276,17 +276,6 @@ final class StickyModel: Identifiable {
         notifyChanged()
     }
 
-    /// Applies the reveal-time grouping once, preserving relative order
-    /// within the unfinished and completed groups. After this returns,
-    /// normal edits and drags are free to change the order again until the
-    /// next reveal.
-    func groupDoneItemsAtBottom() {
-        let grouped = items.groupingDoneAtBottom()
-        guard grouped != items else { return }
-        items = grouped
-        notifyChanged()
-    }
-
     /// Moves one row through the source-of-truth array. Reordering relative
     /// to an item (rather than a visible index) keeps the operation correct
     /// when completed rows are currently hidden from the checklist.
