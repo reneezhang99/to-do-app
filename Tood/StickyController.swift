@@ -555,7 +555,10 @@ final class StickyController: NSObject, NSWindowDelegate {
         guard !panel.inLiveResize else { return }
         let needed = ceil(contentFittingHeight())
         let before = panel.frame.height
-        guard needed - before > 0.5 else { return }
+        guard needed - before > 0.5 else {
+            releaseUnusedFitGrowth(spare: before - needed)
+            return
+        }
         // Book the growth before resizing, so the resize itself leaves the
         // row budget exactly where it was (taller window, same row count).
         let predicted = min(needed, maxHeightOnScreen()) - before
@@ -563,6 +566,21 @@ final class StickyController: NSObject, NSWindowDelegate {
         applyHeight(needed)
         // Then settle the books on what the window actually did.
         setFitGrowth(fitGrowth - predicted + (panel.frame.height - before))
+    }
+
+    /// The fit growth was booked for wrapped text. If that text has since
+    /// been deleted, the window keeps its height (it never shrinks on its
+    /// own) but the books still said "that space is taken" — so "N more"
+    /// could sit above a row's worth of empty paper.
+    ///
+    /// Hands the space back one row at a time, and only when a whole row
+    /// of real spare room is measured. That keeps it from see-sawing: the
+    /// view shows one more row, that row uses the room, and the next
+    /// measurement decides again from scratch.
+    private func releaseUnusedFitGrowth(spare: CGFloat) {
+        let row = StickyRootView.rowHeightEstimate
+        guard fitGrowth > 0, spare >= row else { return }
+        setFitGrowth(fitGrowth - row)
     }
 
     private func maxHeightOnScreen() -> CGFloat {
