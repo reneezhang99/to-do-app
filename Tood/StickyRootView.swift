@@ -307,7 +307,10 @@ struct StickyRootView: View {
     @State private var paywallPack: ColorPack?
     private var packStore: ColorPackStore { ColorPackStore.shared }
 
-    @State private var showsDoneTasks = false
+    /// Finished rows stay visible, struck through, where they are. The eye
+    /// button can hide them, but only for this window until it's reopened —
+    /// see `ChecklistDefaults.showsDoneItems` before changing the default.
+    @State private var showsDoneTasks = ChecklistDefaults.showsDoneItems
     @State private var retainedCompletionIDs: Set<UUID> = []
     @State private var completionExitTasks: [UUID: Task<Void, Never>] = [:]
     @State private var completionExitGenerations: [UUID: UUID] = [:]
@@ -616,9 +619,8 @@ struct StickyRootView: View {
         model.items.lazy.filter(\.isDone).count
     }
 
-    /// Visibility is the only transformation applied here. The hidden-to-shown
-    /// transition performs its one-time grouping in `toggleDoneTaskVisibility`;
-    /// while shown, completion and drag operations retain the resulting order.
+    /// Visibility is the only transformation applied here — never order.
+    /// A finished row keeps its place whether done rows are shown or hidden.
     private var displayedItems: [TodoItem] {
         // Children follow their parent: hiding a finished parent hides its
         // sub-list too, instead of leaving them looking like they belong
@@ -1017,9 +1019,8 @@ struct StickyRootView: View {
 
     private func toggleDoneTaskVisibility() {
         guard doneTaskCount > 0 else { return }
-        if !showsDoneTasks {
-            model.groupDoneItemsAtBottom()
-        }
+        // No regrouping here: showing done rows again used to sweep them all
+        // to the bottom, which moved rows the person never touched.
         if showsDoneTasks, let focusedID, model.items.first(where: { $0.id == focusedID })?.isDone == true {
             self.focusedID = nil
         }

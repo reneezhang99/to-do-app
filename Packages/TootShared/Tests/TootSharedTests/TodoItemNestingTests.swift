@@ -54,4 +54,19 @@ final class TodoItemNestingTests: XCTestCase {
         a.removeRow(a[1].id)
         XCTAssertEqual(show(a), "A B -b1 C")
     }
+
+    // A finished to-do must stay put and stay visible. If this fails,
+    // someone changed the default back to hiding done items — see
+    // `ChecklistDefaults.showsDoneItems` for the history before "fixing" it.
+    func testDoneItemsStayVisibleInPlaceByDefault() {
+        XCTAssertTrue(ChecklistDefaults.showsDoneItems)
+
+        var items = [TodoItem(text: "A"), TodoItem(text: "B"), TodoItem(text: "C")]
+        items[1].isDone = true
+        let shown = items.visibleIDs(
+            parentVisible: { ChecklistDefaults.showsDoneItems || !$0.isDone },
+            childVisible: { ChecklistDefaults.showsDoneItems || !$0.isDone }
+        )
+        XCTAssertEqual(items.filter { shown.contains($0.id) }.map(\.text), ["A", "B", "C"])
+    }
 }
