@@ -355,7 +355,7 @@ struct StickyRootView: View {
     /// after that target was made taller was exactly what caused a visible
     /// double-snap on "Show less"/"N more" for longer lists, since every
     /// row's error compounded across the whole list.
-    private let rowHeightEstimate: CGFloat = 47
+    static let rowHeightEstimate: CGFloat = 47
     /// Assumes a two-line title, since the title itself is intrinsically
     /// sized now (see `header`) rather than a fixed/guessed height — an
     /// overestimate on a one-line title, same as this already tolerates
@@ -446,9 +446,6 @@ struct StickyRootView: View {
             }
             model.onMergeItemForward = { id in
                 mergeForward(id)
-            }
-            model.onToggleDoneVisibility = {
-                toggleDoneTaskVisibility()
             }
             model.onMoveCaretToDocumentBoundary = { direction in
                 if direction < 0 {
@@ -640,7 +637,7 @@ struct StickyRootView: View {
         // Not the raw window height: that also includes height gained for
         // wrapped text, and counting it as room for rows is what made a
         // collapsed list unroll (see `StickyModel.rowBudgetHeight`).
-        let fromHeight = Int((model.rowBudgetHeight - chromeHeightEstimate) / rowHeightEstimate)
+        let fromHeight = Int((model.rowBudgetHeight - chromeHeightEstimate) / Self.rowHeightEstimate)
         return max(1, fromHeight, rowsToKeepVisible)
     }
 
@@ -689,7 +686,7 @@ struct StickyRootView: View {
         let hidden = total - visibleItems.count
         if hidden > 0 {
             toggleButton(label: "\(hidden) more", systemImage: "chevron.down") {
-                controller?.growBy(rows: hidden, estimatedRowHeight: rowHeightEstimate)
+                controller?.growBy(rows: hidden, estimatedRowHeight: Self.rowHeightEstimate)
             }
         } else if total > defaultCollapsedRows {
             toggleButton(label: "Show less", systemImage: "chevron.up") {
@@ -697,7 +694,7 @@ struct StickyRootView: View {
                 // capacity slot itself (see `visibleItems`) — without it,
                 // "Show less" showed one row fewer than it meant to.
                 controller?.collapse(toRows: defaultCollapsedRows + 1,
-                                    rowHeight: rowHeightEstimate, chromeHeight: chromeHeightEstimate)
+                                    rowHeight: Self.rowHeightEstimate, chromeHeight: chromeHeightEstimate)
             }
         }
     }
@@ -1152,7 +1149,7 @@ struct StickyRootView: View {
                 .opacity(doneTaskCount == 0 ? 0.25 : 1)
                 .hoverFeedback(scale: 1.1, darkening: -0.05, isEnabled: doneTaskCount > 0)
                 .accessibilityLabel(showsDoneTasks ? "Hide done items" : "Show done items")
-                .help(showsDoneTasks ? "Hide done items (⌘S)" : "Show \(doneTaskCount) done items (⌘S)")
+                .help(showsDoneTasks ? "Hide done items" : "Show \(doneTaskCount) done items")
 
                 Button { showColors.toggle() } label: { Image(systemName: "paintpalette") }
                     .hoverFeedback(scale: 1.1, darkening: -0.05)
@@ -1249,7 +1246,7 @@ struct StickyRootView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { rowsToKeepVisible = 0 }
         // Grow by however many rows are actually missing, not a flat 1, so
         // rounding in the height math can't leave us a row short.
-        controller?.growBy(rows: missing, estimatedRowHeight: rowHeightEstimate)
+        controller?.growBy(rows: missing, estimatedRowHeight: Self.rowHeightEstimate)
     }
 
     /// Up/down arrow jumps focus to the adjacent row — same convention as

@@ -26,3 +26,7 @@ xcuserdata/
 # Secrets
 Tood/Secrets.swift
 .env*
+
+# Written by `swift test` / `swift build` inside the local package. The app
+# resolves packages through the Xcode project's own Package.resolved.
+Packages/TootShared/Package.resolved
