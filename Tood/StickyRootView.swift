@@ -418,6 +418,9 @@ struct StickyRootView: View {
             }
             model.onMultilinePaste = { lines, targetID in
                 if let lastID = model.pasteLines(lines, after: targetID) {
+                    // Same as Return: make room first, or the pasted rows
+                    // land behind "N more" and the caret has nowhere to go.
+                    revealIfHidden()
                     focusedID = lastID
                 }
             }
@@ -426,6 +429,10 @@ struct StickyRootView: View {
             }
             model.onSplitItem = { id, caret in
                 if let newID = model.splitItem(id, atUTF16Offset: caret) {
+                    // Return really arrives here (the key monitor grabs it
+                    // before `submit` ever runs), so this is where the
+                    // window has to make room for the new row.
+                    revealIfHidden()
                     focusItem(newID, atUTF16Offset: 0)
                 }
             }
@@ -628,7 +635,10 @@ struct StickyRootView: View {
     /// function of `availableHeight`, so dragging the sticky bigger/smaller
     /// immediately changes how many rows show and how big "N more" reads.
     private var visibleRowCapacity: Int {
-        let fromHeight = Int((availableHeight - chromeHeightEstimate) / rowHeightEstimate)
+        // Not the raw window height: that also includes height gained for
+        // wrapped text, and counting it as room for rows is what made a
+        // collapsed list unroll (see `StickyModel.rowBudgetHeight`).
+        let fromHeight = Int((model.rowBudgetHeight - chromeHeightEstimate) / rowHeightEstimate)
         return max(1, fromHeight, rowsToKeepVisible)
     }
 
@@ -661,6 +671,11 @@ struct StickyRootView: View {
         // muddled/inelegant instead of one clean row (text + its divider)
         // sliding to its new spot.
         .animation(.snappy(duration: 0.3), value: availableHeight)
+        // Rows appearing without a text edit (the window got taller, so
+        // more "fit") never triggered a re-measure on their own.
+        .onChange(of: visibleItems.count) { _, _ in
+            controller?.contentLayoutDidChange()
+        }
     }
 
     /// "N more" while something's hidden by the current size; once
@@ -771,6 +786,12 @@ struct StickyRootView: View {
                         animationsEnabled: completionAnimationsEnabled
                     )
                 }
+                // Always as tall as the text needs. The list hands each row
+                // an even slice of the window, and in a nearly-full sticky
+                // that slice is a hair under two lines — so the field gave
+                // up its second line and hid it until a third line forced
+                // the window to grow.
+                .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.vertical, 6)
             .offset(y: draggingItemID == item.id ? dragTranslationY - dragLayoutCompensationY : 0)

@@ -32,6 +32,18 @@ final class StickyModel: Identifiable {
     @ObservationIgnored var focusedItemID: UUID?
     @ObservationIgnored var isTitleFocused = false
 
+    /// The height the view may count rows against: the window's height
+    /// minus whatever it gained from "grow to fit the real content"
+    /// (wrapped rows, a taller title). Counting rows against the raw window
+    /// height meant a long wrapped row made the window taller, the count
+    /// said "room for another row!", that row made it taller still, and a
+    /// collapsed list unrolled itself one row per keystroke.
+    ///
+    /// One number, set by `StickyController`, on purpose: handing the view
+    /// the height and the fit growth separately let it see one change
+    /// without the other for a beat, and briefly show a row too many.
+    var rowBudgetHeight: CGFloat = 490
+
     /// Set by the view; invoked by the window's key monitor when backspace is
     /// pressed on an empty/whitespace-only row (SwiftUI's TextField swallows
     /// .delete key presses before onKeyPress ever sees them, even when the
